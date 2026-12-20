@@ -1,0 +1,195 @@
+================================================================================
+GUIDE DE CONFIGURATION & DE TEST - MAGIXSTRIPE & MAGIXCARTPAY
+================================================================================
+
+Ce mémo résume la configuration exacte dans le Dashboard Stripe (Test et Live)
+ainsi que la procédure rapide pour tester les webhooks en local avec Stripe CLI.
+
+
+--------------------------------------------------------------------------------
+1. OÙ TROUVER LES CLÉS API DANS LE DASHBOARD STRIPE
+--------------------------------------------------------------------------------
+1. Connectez-vous sur https://dashboard.stripe.com
+2. En haut à droite, repérez le bouton / commutateur "Mode test" (ou "Test mode") :
+   - ACTIVÉ (bandeau orange) = clés de TEST (pk_test_... / sk_test_...)
+   - DÉSACTIVÉ               = clés de PRODUCTION (pk_live_... / sk_live_...)
+3. Cliquez sur "Développeurs" (Developers) en haut à droite (ou menu de gauche),
+   puis sur "Clés API" (API keys) :
+   - Clé publiable (Publishable key) -> champ "Clé Publique" dans Magixstripe
+   - Clé secrète (Secret key)        -> champ "Clé Secrète" dans Magixstripe
+
+Note : Ne mélangez jamais les clés Test et Live. Enregistrez les clés Test dans
+la section "Mode Test" et les clés Live dans la section "Production (Live)" de
+l'administration Magixstripe.
+
+
+--------------------------------------------------------------------------------
+2. QUELLES CLÉS METTRE EN LOCAL VS EN LIGNE ?
+--------------------------------------------------------------------------------
+- LOCAL (MAMP) - Section Mode Test :
+    pk_test_... (de votre compte Stripe officiel en mode Test)
+    sk_test_... (de votre compte Stripe officiel en mode Test)
+    whsec_...   (affiché dans le terminal par "stripe listen")
+- LOCAL (MAMP) - Section Production (Live) :
+    LAISSER LES 3 CHAMPS VIDES (évite tout appel réel par erreur).
+
+- EN LIGNE (phase de test) - Section Mode Test :
+    pk_test_... (la même qu'en local)
+    sk_test_... (la même qu'en local)
+    whsec_...   (celui du webhook Test créé dans le Dashboard Stripe)
+
+- EN LIGNE (ouverture) - Section Production (Live) :
+    pk_live_... (Dashboard Stripe en mode Live)
+    sk_live_... (Dashboard Stripe en mode Live)
+    whsec_...   (celui du webhook Live créé dans le Dashboard Stripe)
+
+Rappel : stripe/stripe-php (vendor/) gère le trafic SORTANT (votre site -> Stripe).
+Stripe CLI gère le trafic ENTRANT en local (Stripe -> votre MAMP). Il n'est
+jamais à installer sur le serveur de production.
+
+
+--------------------------------------------------------------------------------
+3. TESTER LE WEBHOOK EN LOCAL (macOS / MAMP) AVEC STRIPE CLI
+--------------------------------------------------------------------------------
+Stripe ne peut pas appeler directement un domaine local (.test / localhost).
+Stripe CLI crée un tunnel sécurisé entre Stripe et votre MAMP.
+
+A. Installation (une seule fois sur macOS via Homebrew) :
+   brew install stripe/stripe-cli/stripe
+
+   Note : Si Homebrew demande "Do you want to proceed with the trust change? [y/n]",
+   répondez "y" puis Entrée (dépôt officiel stripe/homebrew-stripe-cli).
+
+   Vérification :
+   stripe --version
+
+B. Connexion à votre compte Stripe :
+   stripe login
+   (Appuyez sur Entrée pour ouvrir le navigateur et autoriser la CLI.)
+
+C. Lancer l'écoute du webhook vers votre site local :
+   IMPORTANT :
+   - Entourez TOUJOURS l'URL de guillemets (sinon Zsh affiche "no matches found"
+     à cause du caractère "?").
+   - L'option --events est obligatoire sur les versions récentes de Stripe CLI.
+
+   stripe listen --events checkout.session.completed,checkout.session.expired,checkout.session.async_payment_failed --forward-to "http://votre-site.test/fr/magixstripe?action=webhook"
+
+   (Adaptez "http://votre-site.test" avec votre virtual host MAMP exact, et
+   utilisez "https://" avec --skip-verify si votre site local est en HTTPS auto-signé.)
+
+D. Récupérer la clé secrète du webhook local :
+   Dès le lancement, Stripe CLI affiche une ligne du type :
+   > Ready! Your webhook signing secret is whsec_xxxxxxxxxxxxxxxxxxxxxxxx
+
+   Copiez ce "whsec_..." et collez-le dans :
+   Admin Magixstripe > Clé Secrète du Webhook Test (whsec_...) > Sauvegarder.
+
+   IMPORTANT : Laissez cette fenêtre de terminal ouverte pendant toute la durée
+   de vos tests. Chaque paiement test affichera les appels HTTP 200 en direct.
+
+E. (Optionnel) Simuler un événement manuellement depuis un 2e terminal :
+   stripe trigger checkout.session.completed
+
+   (Le 1er terminal doit afficher : [200] POST .../magixstripe?action=webhook)
+
+
+--------------------------------------------------------------------------------
+4. CONFIGURER LE WEBHOOK SUR LE SITE EN LIGNE (TEST OU PRODUCTION)
+--------------------------------------------------------------------------------
+1. Dans le Dashboard Stripe, choisissez le mode souhaité :
+   - Mode test ACTIVÉ    -> pour tester le webhook sur votre site en ligne
+   - Mode test DÉSACTIVÉ -> pour la mise en production réelle (Live)
+2. Allez dans : Développeurs (Developers) > Webhooks.
+3. Cliquez sur "Ajouter une destination" (Add endpoint / Add destination).
+4. Choisissez :
+   - Événements provenant de : "Votre compte" (Your account)
+   - Type de destination     : "Point de terminaison Webhook" (Webhook endpoint)
+5. URL du point de terminaison :
+   https://votre-domaine.com/fr/magixstripe?action=webhook
+6. Sélectionnez les 3 événements suivants (dans la catégorie "Checkout") :
+   [x] checkout.session.completed            (OBLIGATOIRE - valide le paiement)
+   [x] checkout.session.expired              (Recommandé - passe en "canceled")
+   [x] checkout.session.async_payment_failed (Recommandé - passe en "failed")
+7. Validez la création du webhook.
+8. Sur la page du webhook créé, cliquez sur "Révéler" (Reveal) sous
+   "Clé secrète de signature" (Signing secret) pour obtenir le "whsec_...".
+9. Collez ce "whsec_..." dans l'admin Magixstripe (section Test ou Live selon
+   le mode choisi à l'étape 1) puis cliquez sur Sauvegarder.
+
+
+--------------------------------------------------------------------------------
+5. PROCÉDURE DE TEST EN 3 PHASES (SANS RISQUE POUR LES CLIENTS)
+--------------------------------------------------------------------------------
+
+Rôle des 2 options dans l'admin Magixstripe :
+- Activer la liaison avec Magixcartpay (mc_plugins_module) :
+    Décochez pour détacher complètement Stripe du panier clients (403 même en
+    appel direct). Idéal pour tester Stripe seul.
+- Mode test réservé aux admins (test_admin_only) :
+    Ne s'applique qu'en mode Test. Cache l'option Stripe aux visiteurs et bloque
+    la création de session côté serveur (403) si non connecté à l'admin.
+
+PHASE 1 : Tester uniquement la connexion Stripe (hors Magixcartpay)
+- Mode actif                        : Test (Sandbox)
+- Activer la liaison Magixcartpay   : DÉCOCHÉE (active = 0 dans mc_plugins_module)
+- Mode test réservé aux admins      : COCHÉE
+-> Cliquez sur "Tester un paiement (1,00 €)" dans l'admin Magixstripe.
+-> Vérifiez la redirection Stripe Checkout, le retour sur success.tpl et la
+   ligne "TEST-..." passée au statut "Payée" dans l'historique Stripe.
+
+PHASE 2 : Tester le tunnel complet (Magixcartpay + Stripe + MagixInvoice)
+- Mode actif                        : Test (Sandbox)
+- Activer la liaison Magixcartpay   : COCHÉE (active = 1)
+- Mode test réservé aux admins      : COCHÉE (les clients ne voient pas Stripe)
+-> Connecté en tant qu'admin, passez une commande dans le panier avec Stripe.
+-> Vérifiez que la commande ORD-... passe automatiquement au statut "paid"
+   via le webhook et que MagixInvoice génère / envoie la facture PDF.
+
+PHASE 3 : Mise en production
+- Vérifiez que les 3 clés Live (pk_live_, sk_live_, whsec_ live) sont remplies.
+- Mode actif                        : Production (Live)
+- Activer la liaison Magixcartpay   : COCHÉE
+
+
+--------------------------------------------------------------------------------
+6. CARTES DE TEST STRIPE (MODE TEST UNIQUEMENT)
+--------------------------------------------------------------------------------
+Date d'expiration : n'importe quelle date future (ex: 12/30)
+CVC               : n'importe quels 3 chiffres (ex: 123)
+Code postal       : n'importe lequel (ex: 4500)
+
+- Paiement accepté (standard) : 4242 4242 4242 4242
+- Paiement avec 3D Secure     : 4000 0025 0000 3155
+- Paiement refusé             : 4000 0000 0000 0002
+
+
+--------------------------------------------------------------------------------
+7. DÉPANNAGE RAPIDE
+--------------------------------------------------------------------------------
+- "no matches found" dans le terminal macOS :
+  Entourez l'URL de guillemets : "http://votre-site.test/fr/magixstripe?action=webhook"
+
+- "must specify events to forward" dans Stripe CLI :
+  Ajoutez --events checkout.session.completed,checkout.session.expired,checkout.session.async_payment_failed
+
+- Erreur 400 en ouvrant l'URL du webhook dans un navigateur :
+  COMPORTEMENT NORMAL (l'en-tête HTTP_STRIPE_SIGNATURE est absent en GET).
+
+- Erreur 400 dans Stripe CLI ou le Dashboard Stripe :
+  La clé "whsec_..." dans Magixstripe ne correspond pas à celle de la session
+  Stripe CLI (en local) ou du Dashboard Stripe (en ligne), ou le mode Test/Live
+  ne correspond pas, ou le site redirige http:// vers https://.
+
+- Erreur 404 dans Stripe CLI :
+  Vérifiez la casse de l'URL (/fr/magixstripe vs /fr/Magixstripe) selon votre
+  routeur. Test rapide navigateur : /fr/magixstripe?action=test doit afficher
+  le texte brut "Action Stripe non valide."
+
+- La commande reste en "pending" après paiement :
+  Vérifiez dans Stripe CLI ou dans Dashboard > Webhooks > Tentatives récentes
+  que l'URL renvoie bien HTTP 200 et que "checkout.session.completed" est coché.
+
+- Erreur 403 en cliquant sur payer :
+  Si "Mode test réservé aux admins" est coché, assurez-vous d'être connecté à
+  l'administration (ou utilisez le bouton test signé de l'admin).
